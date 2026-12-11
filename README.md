@@ -3,9 +3,6 @@ MitoPipeline is a reproducible Snakemake/Python workflow for assembly and analys
 
 # Table of Contents
 - [Pipeline Overview](#pipeline-overview)
-    + [Features](#features)
-    + [Inputs](#inputs)
-    + [Outputs](#outputs)
 - [Dependencies](#dependencies)
 - [Installation](#installation)
 - [Setup](#setup)
@@ -13,6 +10,7 @@ MitoPipeline is a reproducible Snakemake/Python workflow for assembly and analys
     + [Config](#config)
     + [Manifest](#manifest)
 - [Running the Pipeline](#running-the-pipeline)
+- [Validating Your Setup (Dry Run/Test Run)]()
 - [Background](#background)
 - [v0.2.0 Changelist](#v020-changelist)
 
@@ -23,10 +21,11 @@ MitoPipeline is a comprehensive workflow for both assembling genomes and reporti
 <img src="zmisc/images/flowchart.png" alt="" style="display: block; margin: 0 auto;">
 
  This pipeline takes raw paired-end format sequence data (in fastq.gz format) and returns the following:
-- Genome assembled via `GetOrganelle` with annotations and phylogenetic comparisons.
-- FastQC reports on sequence data.
-- Metadata required for submitting to GenBank, SRA, and BioProject/BioSample.
-- Detailed reports on sequence runs.
+- An assembled mitogenome (via Getorganelle), classified as circular, fragmented, or missing, with an automatic multi-strategy rescue protocol for assemblies that don't come out circular on the first attempt.
+- Annotations (MITOS2), a BLAST-based phylogenetic placement against a local reference database nad genome map/tree figures.
+- FastQC reports at three points: raw reads, trimmed reads, and reads recruited by GetOrganelle during assembly.
+- A detailed per-sample PDF report and a run-level PDF report.
+- A submission-ready metadata bundle for GenBank, SRA, BioProject, and BioSample archival, with a checklist of anything still missing and how to add to the dataset. 
 
 This pipeline features a number of abstraction techniques to increase the fidelity of intermediate scripts, maintainability, reproducibility, and logging. Namely:
 - **Snakemake Orchestration:** Snakemake orchestration allows for the seamless integration of bioinformatic tools without having to worry about versions and conda environments. It ensures that users have fine grain control over the parallelization of tasks running across the pipeline to maximize resource usage.
@@ -35,24 +34,68 @@ This pipeline features a number of abstraction techniques to increase the fideli
 - **Provenance Control and Error Handling:** Because of the standardization of tool behavior, the pipeline is able to intelligently self-regulate silent failures, crashes, and warnings to help with debugging of code and troubleshooting datasets that will not assemble.
 - **Detailed Reporting:** Run metrics (including machine usage) alongside biological data and plausibility of the genome is reported in detailed pdf documents at the end of the run.
 
-Alongside the software engineering practices implemented above, MitoPipeline implements a number of strategies to provide evidence refuting/supporting the biological validity of assembled mitogenomes:
-- **Assembly Assessment and Rescue:** The assembled mitogenome is characterized and compared to expected metrics. If for some reason, the mitogenome does not meet these metrics, a comprehensive rescue protocol is started - hyperparameters for assembly are adjusted to correct for possible causes of failed, incomplete, or unacceptable assemblies. The outcome of this is detailed in the reports once the run is completed. 
-- **FastQC Quality Assessments:** FastQC is run 3 times for a given sample - once before the sample is trimmed by `fastp`, once after the trimming is complete, and once `GetOrganelle` has finished its read recruitment step. 
-
-
 # Dependencies
+Only two dependencies need to be installed on a machine which will run MitoPipeline:
+- **Python >= 3.11** (`pyproject.toml` requires >= 3.11)
+- **Conda or Mamba** (so Snakemake can provision each tool's own isolated environment from the `envs/` folder)
+- **Linux (or Unix-like operating system):** Most of the tools run require a Unix-like environment to run. The OOM monitor specifically (see below) requires a Linux environment with a callable user `systemd` session. This pipeline will also work with WSL or other virtual OS but expect throttling if writing to a drive managed by your native OS.
+
+The following are recommended nice-to-haves:
+- **Linux with a callable user `systemd` session:** Verify this by running command `systemd-run --user --scope` and that no errors are reurned. The launcher for this pipeline wraps itself in a memory-capped cgroup and runs a background out of memory (OOM) monitor that intelligently requeues samples before the kernel kills it outright, increasing memory/thread reservations on each retry. If this is not possible, the pipeline logs that containment unavailable and runs directly - tasks that take up more compute than can be handled by the machine are killed and not requeued. The pipeline works either way - you lose the proactive OOM-recovery behavior described in [Troubleshooting](#troubleshooting)
+
+**You do NOT have to install the bioinformatics tools utilized in this pipeline (e.g. `GetOrganelle`, `BLAST`, `MITOS2`, `MAFFT`, `IQ-TREE`, `pandoc`, `typst`, or `table2asn`). This is done automatically by Snakemake during environment creation.**
 
 # Installation
+1. Clone the repository.
+```
+git clone https://github.com/cacayan2/mitopipeline
+```
+
+2. From the repository root, install the package and its dependencies with the following command:
+```
+pip install -e .
+```
+
+3. Confirm Snakemake is on your PATH: 
+```
+snakemake --version
+```
+
+4. That's it! All associated dependencies, including databases tools, are installed automatically upon launching the pipeline for the first time.
 
 # Setup
+This pipeline was designed around the availability of metadata. Two different types of pipeline initialization are available:
+- [Input Directory Only Pipeline Run](#input-directory-only-pipeline-run)
+- [Manifest Pipeline Run](#manifest-pipeline-run)
 
-## Inputs
+The pipeline is configured using configuration `.yaml` files. Acceptable formats can be found in `ctrl/configs` - **a properly formatted config must always be passed to the pipeline launcher in order for the pipeline to execute correctly**.  
+
+## Input Directory Only Pipeline Run
+The bare minimum required to run this pipeline is a dataset containing paired-end sequencing data. This option allows the pipeline to be run without any metadata. To use this option:
+1. Edit your pipeline config so that:
+    - `job_confiugration.input_directory points` should point to a folder of FASTQ's containing your dataset.
+    - `job_configuration.manifest` should be left blank.
+2. Execute the pipeline.
+
+In order for this to be correct, the paired-end sample files should follow naming conventions:
+- \<sample>_R1/\<sample>_R2
+- \<sample>_1/\<sample>_2
+- \<sample>_r1/\<sample>_2
+- Illumina-style `...R1_001.fastq.gz` is also recognized
+
+before the `.fastq.gz`/`.fq.gz` extension. The pipeline automatically discovers these samples and pairs their files accordingly.
+
+**Tradeoff:** Samples discovered this way have no organism/species information. GetOrganelle requires a seed sequence in order to recruit reads for assembly - not having this metadata makes it fall back to its generic bulit-in reference (`animal_mt`: usually still works, less tailored and takes longer) and your archival metadata will be missing the organism field to be filled in by hand afterward. 
+
+## Manifest Pipeline Run
 
 ## Config
 
 ## Manifest
 
 # Running the Pipeline
+
+# Troubleshooting
 
 # Background
 The goal of this project is the development of a pipeline which will batch process and assemble raw reads from samples of fish tissue into completed mitogenomes that comprise a reference database for freshwater fish species in Illinois. This reference database would ideally then be published to NCBI GenBank and compiled into a microbiology resource announcement. 
