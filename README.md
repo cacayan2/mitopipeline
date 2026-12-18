@@ -35,7 +35,7 @@ This pipeline features a number of abstraction techniques to increase the fideli
 - **Detailed Reporting:** Run metrics (including machine usage) alongside biological data and plausibility of the genome is reported in detailed pdf documents at the end of the run.
 
 # Dependencies
-Only two dependencies need to be installed on a machine which will run MitoPipeline:
+Only three dependencies need to be installed on a machine which will run MitoPipeline:
 - **Python >= 3.11** (`pyproject.toml` requires >= 3.11)
 - **Conda or Mamba** (so Snakemake can provision each tool's own isolated environment from the `envs/` folder)
 - **Linux (or Unix-like operating system):** Most of the tools run require a Unix-like environment to run. The OOM monitor specifically (see below) requires a Linux environment with a callable user `systemd` session. This pipeline will also work with WSL or other virtual OS but expect throttling if writing to a drive managed by your native OS.
@@ -88,8 +88,12 @@ before the `.fastq.gz`/`.fq.gz` extension. The pipeline automatically discovers 
 **Tradeoff:** Samples discovered this way have no organism/species information. GetOrganelle requires a seed sequence in order to recruit reads for assembly - not having this metadata makes it fall back to its generic bulit-in reference (`animal_mt`: usually still works, less tailored and takes longer) and your archival metadata will be missing the organism field to be filled in by hand afterward. 
 
 ## Manifest Pipeline Run
+This is the recommended better-supported path the pipeline was designed around. To do this, create a manifest file (in `.tsv` format) for the pipeline run (see [Manifest](#manifest) for information on how to configure) and set the following in your pipeline config:
+- `job_configuration.manifest`: The address of your manifest file.
+- `input_directory`: Leave this blank - this will be explicitly declared in your manifest file.
 
 ## Config
+A config (in `.yaml` format) is a requirement of every pipeline run. The address of your config file will be passed to the launcher via CLI argument, 
 
 ## Manifest
 
