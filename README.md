@@ -93,7 +93,13 @@ This is the recommended better-supported path the pipeline was designed around. 
 - `input_directory`: Leave this blank - this will be explicitly declared in your manifest file.
 
 ## Config
-A config (in `.yaml` format) is a requirement of every pipeline run. The address of your config file will be passed to the launcher via CLI argument, 
+A config (in `.yaml` format) is a requirement of every pipeline run. Every time you launch the pipeline (see [Running the Pipeline](#running-the-pipeline)), you will pass the path to the config in the CLI. As a starting point, see `updated_config.yaml` in `ctrl/configs` and adjust settings to customize to your own pipeline run. 
+
+Looking at `updated_config.yaml`, you will see three top-level blocks:
+
+**1. `job_configuration`:** The only section with required fields and must always be checked before running the pipeline.
+- `output_root`: Where this run's results get written. Use a new, empty (or non-existent) folder per run. Snakemake has the capability to continue runs from pre-existing outputs, but it's recommended to allow the pipeline to run to completion to prevent corrupt outputs/intermediate files from contaminating your output directory. 
+- `manifest` or `input_directory`: Exactly one must be specified (see [Input Directory Only Pipeline Run](#input-directory-only-pipeline-run) and [Manifest Pipeline Run](#manifest-pipeline-run)).
 
 ## Manifest
 
