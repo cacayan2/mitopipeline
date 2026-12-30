@@ -100,10 +100,47 @@ Looking at `updated_config.yaml`, you will see three top-level blocks:
 **1. `job_configuration`:** The only section with required fields and must always be checked before running the pipeline.
 - `output_root`: Where this run's results get written. Use a new, empty (or non-existent) folder per run. Snakemake has the capability to continue runs from pre-existing outputs, but it's recommended to allow the pipeline to run to completion to prevent corrupt outputs/intermediate files from contaminating your output directory. 
 - `manifest` or `input_directory`: Exactly one must be specified (see [Input Directory Only Pipeline Run](#input-directory-only-pipeline-run) and [Manifest Pipeline Run](#manifest-pipeline-run)).
+- `job_id`: A short name for this run - shows up in logs and the final report. If none is provided (e.g. blank/null value), one will be randomly generated.
+- `validate_input_files`: Leave `true` unless you ahve a specific reason to skip file-existence checks. This helps catch typos in the paths provided in the manifest before exhausting hours of compute.
+
+**2. `resources`**: The only *two* user-facing resource knobs in the whole pipeline.
+- `cores`, `ram_gb`
+
+**3. `stages`**: An on/off switch for every stage of the pipeline which includes the nested `assembly_post.contig_selection` / `assembly_post.assembly_rescue` pair and `table2asn_validation`. Everything defaults to `true`; stages are interdependent (turning `assembly` starves everything downstream). Only disable stages for isolated debugging.
+
+**4. `stage_options`**: Per-tool settings, organized by stage. You won't need to touch most of these for a real pipeline run, but please review individual settings and relevant documentation before running a pipeline. Worth mentioning before a real run: 
+- `stage_options.assembly.seed.mode`: `mitofish_gene` (default) cuts the target locus from the MitoFish reference for seeding - recommended for most runs since it avoids the repeat-rich control region that can derail early GetOrganelle rounds on deep libraries. Alternatives (`mitofish_genome`, `default`) are documented inline in the config.  
+- `stage_options.assembly_post.assembly_rescue`: Controls what happens when a primary assembly isn't circular. The default three-profile chain (`candidate_guided` &rarr; `full_pool_alternate_seed` &rarr; `full_pool_relaxed_graph`) is tuned to target common failure points for different assemblies. For more informaiton, please see [Primary Assembly and Rescue](#primary-assembly-and-rescue).
+- `stage_options.phylogeny.blast.taxon_scope`: NCBI taxonomic scope for the local BLAST reference database, default `Actinopterygii` (bony fish, ~3900 records as of 10/19/2026) - change this if the target organism is different. `ncbi_max_records` is a high ceiling, not a tuning target. Keep in mind phylogeny searches for mitochondrial DNA is filtered to complete mitochondrial genomes - discrepancies between constructed trees and your target organism is likely reflective of database sparsity.
+- `stage_options.report_export.pandoc.engine`: This must be an **absolute path** to the `typst` binary, not the bare `typst` command. Check the inline comment in the config before assuming the default is usable as-is.
+- `stage_options.archival.*`: Fill these in gradually. Anything left blank here is reported at the end of a run as a "missing metadata" hint with an exaample on how to supply (see [Completing Your Submission Metadata](#completing-your-submission-metadata)).
+
+Everything else in `stage_options` has a working default an inline comment explaining it. All settings relevant to final assembly and downstream analysis are reported in generated `.pdf` reports following completion of a pipeline run. 
 
 ## Manifest
+The manifest is a `TSV` file, one row per sample. This is the recommended way to describe your samples - downstream steps including seed selection, reporting, and archival become much more accurate with this additional metadata. 
+
+**Required Columns**: The pipeline **will** refuse to run without this (see `REQUIRED_COLUMNS` in `utils/manifest/manifest_parser.py`):
+- `sample_id`: This must be unique across every row - your chosen identifier for the samples to be assembled and analyzed.
+- `r1`, `r2`: Paths to a sample's forward/reverse read files. Absolute or paths are acceptable, however the relative paths must resolve first to the manifest's own directory or against `input_directory` if you specified one.
+
+**Strongly Recommended**:
+- `organism`: Full scientific name (e.g. `Etheostoma nigrum`). If omitted, the pipeline builds it from `genus` + `species` (+ `subspecies`) columsn if present. Provide at least one of the two options - a sample with no organism information will still assemble, but with weaker seed-selection and incomplete-archival tradeoffs specified in [Input Directory Only Pipeline Run](#input-directory-only-pipeline-run).
+
+**Optional**:
+- `genus`, `species`, `subspecies`: Used to build `organism` if not given directly directly and carried through into reports.
+- Other metadata (see table below): Every nonblank column the parser finds is kept verbatim and carried through as per-sample metadata. No code change is required to add a column. The archival stages (SRA, BioSample, GenBank) read specific manifest columns directly when present, and a manifest value always takes priority over the matching `stage_options_archival.*` config default - this is the only way to vary a value per sample (e.g. `collection_date`, `instrument_mdoel` if different samples used different sequencing runs).
+
+
+## Optimizing CPU/RAM Usage
+
+## Primary Assembly and Rescue
 
 # Running the Pipeline
+## New Pipeline Run
+## Existing Pipeline Run
+## Completing Your Submission Metadata
+## Understanding Your Outputs
 
 # Troubleshooting
 
