@@ -56,10 +56,9 @@ def parse_args() -> argparse.Namespace:
     # Creating the command line parser. 
     parser = argparse.ArgumentParser(description = "Launches a pipeline run.")
 
-    # Adding each argument to the parser: 
+    # Adding each argument to the parser:
     # --config: The path to the config file.
     # --snakefile: The path to the snakefile (optional).
-    # --cores: The number of cores to use for the job (optional, but 1 is default so recommend changing this).
     # --no-conda: The flag to disable the conda environment (optional, but recommend not messing with this.
     # --dry-run: The flag to run the pipeline in dry-run mode (optional).
     # --printshellcmds: The flag to print shell commands (optional - useful for debugging).
@@ -68,11 +67,14 @@ def parse_args() -> argparse.Namespace:
     #     rerunning every already-finished job just because its recorded input paths changed.
     # The minimum command to run the pipeline is:
     ## python pipeline_launcher.py --config <path/to/config.yaml>
-    # Recommended:
-    ## python pipeline_launcher.py --config <path/to/config,yaml> --cores <number>
+    # CPU usage is no longer a CLI concern at all -- every core knob
+    # (the Snakemake-level resources.snakemake_cores budget and the
+    # per-tool resources.cores override) lives in config.yaml only,
+    # so the same config file fully describes a run's resource
+    # footprint regardless of how it's launched. See
+    # resolve_snakemake_cores()/resolve_concurrent_slots().
     parser.add_argument("--config", type = Path, required = True, help = "The path to the config file.")
     parser.add_argument("--snakefile", type = Path, default = "ctrl/Snakefile", help = "The path to the snakefile (optional).")
-    parser.add_argument("--cores", type = int, default = 1, help = "The number of cores to use for the job (optional, but 1 is default so recommend changing this).")
     parser.add_argument("--no-conda", action = "store_true", help = "The flag to disable the conda environment (optional, but recommend not messing with this).")
     parser.add_argument("--dry-run", action = "store_true", help = "The flag to run the pipeline in dry-run mode (optional).")
     parser.add_argument("--printshellcmds", action = "store_true", help = "The flag to print shell commands (optional - useful for debugging).")
@@ -428,7 +430,7 @@ def _extract_failure_reason(output: str, return_code: int) -> str:
 
 def run_snakemake(
         runtime_config: Path,
-        cores: int,
+        cores: int | str,
         use_conda: bool,
         logger: logging.Logger,
         snakefile: Path = Path("ctrl/Snakefile"),
@@ -444,7 +446,7 @@ def run_snakemake(
 
     Args:
         runtime_config (Path): The path to the runtime configuration file.
-        cores (int): The number of cores to use.
+        cores (int | str): The number of cores to pass to Snakemake's own --cores flag, or the literal string "all" to let Snakemake use every core it detects. Resolved from config.yaml's resources.snakemake_cores by resolve_snakemake_cores() -- never a CLI argument.
         use_conda (bool): Whether to use conda.
         logger (logging.Logger): The logger to use.
         snakefile (Path, optional): The path to the Snakefile. Defaults to "ctrl/Snakefile".
@@ -758,13 +760,17 @@ def _stop_oom_monitor(process: subprocess.Popen, logger: logging.Logger) -> None
 def resolve_concurrent_slots(config: dict) -> int:
     """
     This run's own real concurrency ceiling for GetOrganelle-class
-    jobs, resolved from the pipeline's only two user-facing resource
+    jobs, resolved from two of the pipeline's config-only resource
     knobs -- `resources.cores`/`resources.ram_gb`. Both null (the
     default) means fully live-detected, never hardcoded to one box.
     `getorganelle_slots` itself is never a knob the user sets
     directly -- a third, redundant number that could silently
     disagree with cores/ram_gb -- it's purely derived from these two,
-    once, here.
+    once, here. Unrelated to `resources.snakemake_cores` (see
+    resolve_snakemake_cores()) -- that knob governs Snakemake's own
+    overall `--cores` scheduling budget, a separate axis from the
+    per-tool thread math this function and `recommended_thread_count`
+    feed.
 
     Args:
         config (dict): The run's own config (job or runtime) -- reads config["resources"]["cores"]/["ram_gb"].
@@ -779,10 +785,43 @@ def resolve_concurrent_slots(config: dict) -> int:
     return recommended_concurrent_slots(cpu_count_override = configured_cores,
                                         total_ram_mb_override = configured_ram_mb)
 
+def resolve_snakemake_cores(config: dict) -> int | str:
+    """
+    This run's own overarching Snakemake `--cores` budget -- the total
+    "core units" Snakemake itself is allowed to have in flight across
+    the whole DAG at once -- resolved entirely from config.yaml's
+    `resources.snakemake_cores`. Config-only, by design: CPU knobs
+    (this one and the per-tool `resources.cores` override
+    resolve_concurrent_slots reads) must only ever live in config.yaml,
+    never as a CLI argument, so one config file fully describes a
+    run's resource footprint regardless of how/where it's launched.
+
+    `resources.snakemake_cores` is independent of `resources.cores`:
+    this one bounds Snakemake's own job-scheduling concurrency: the
+    other sizes each individual tool invocation's own thread count
+    (see resolve_concurrent_slots/recommended_thread_count). Setting
+    only one no longer leaves the other silently assuming the full
+    machine -- both live beside each other under the same
+    `resources:` block, so reviewing one shows the other right there.
+
+    Args:
+        config (dict): The run's own config (job or runtime) -- reads config["resources"]["snakemake_cores"].
+
+    Returns:
+        int | str: The configured core count, or the literal string
+            "all" (Snakemake's own native value meaning "every core
+            this machine has") when unset -- never hardcoded, same
+            live-detection philosophy as every other resource knob
+            here, just delegated to Snakemake's own `--cores all`
+            instead of a separate os.cpu_count() read.
+    """
+    resources_config = config.get("resources") or {}
+    configured_snakemake_cores = resources_config.get("snakemake_cores")
+    return configured_snakemake_cores if configured_snakemake_cores is not None else "all"
+
 def launch_pipeline(
         config_path: Path,
         snakefile: Path = Path("ctrl/Snakefile"),
-        cores: int = 1,
         use_conda: bool = True,
         dry_run: bool = False,
         printshellcmds: bool = False,
@@ -795,7 +834,6 @@ def launch_pipeline(
     Args:
         config_path (Path): The path to the config file.
         snakefile (Path, optional): The path to the Snakefile. Defaults to "ctrl/Snakefile".
-        cores (int, optional): The number of cores to use for the job. Defaults to 1.
         use_conda (bool, optional): Whether to use conda. Defaults to True.
         dry_run (bool, optional): Whether to run the pipeline in dry-run mode. Defaults to False.
         printshellcmds (bool, optional): Whether to print shell commands. Defaults to False.
@@ -806,6 +844,11 @@ def launch_pipeline(
         None
     """
     config = load_config(config_path)
+    # CPU usage is a config-only concern -- resolved here from
+    # resources.snakemake_cores rather than ever taken as a parameter,
+    # so there is exactly one place a caller (CLI or otherwise) can
+    # control it: the config file itself.
+    cores = resolve_snakemake_cores(config)
     job_configuration = _job_configuration(config)
     output_root = Path(job_configuration["output_root"])
     output_root.mkdir(parents = True, exist_ok = True)
@@ -926,7 +969,6 @@ def main() -> int:
     return launch_pipeline(
         config_path = Path(args.config),
         snakefile = Path(args.snakefile),
-        cores = args.cores,
         use_conda = not args.no_conda,
         dry_run = args.dry_run,
         printshellcmds = args.printshellcmds,

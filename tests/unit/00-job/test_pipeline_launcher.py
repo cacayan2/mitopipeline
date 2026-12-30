@@ -21,7 +21,7 @@ from mitopipeline.launcher.pipeline_launcher import (
     _configured_job_id, _job_configuration, _reexec_under_memory_cgroup,
     _rerender_run_report_with_final_status, _start_oom_monitor, _stop_oom_monitor,
     _systemd_user_scope_available, discover_fastq_pairs, load_config, parse_args,
-    prepare_runtime_manifest, resolve_concurrent_slots, run_snakemake, write_validated_manifest,
+    prepare_runtime_manifest, resolve_concurrent_slots, resolve_snakemake_cores, run_snakemake, write_validated_manifest,
 )
 from mitopipeline.models.sample.sample import Sample
 
@@ -205,6 +205,27 @@ def test_resolve_concurrent_slots_respects_an_explicit_ram_gb_override(monkeypat
     monkeypatch.setattr(pipeline_launcher, "recommended_concurrent_slots", _fake)
     resolve_concurrent_slots({"resources": {"ram_gb": 64}})
     assert captured["total_ram_mb_override"] == 64 * 1024
+
+def test_resolve_snakemake_cores_defaults_to_all_with_no_resources_config() -> None:
+    """CPU knobs are config-only now -- with no resources.snakemake_cores
+    set at all (or no resources block whatsoever), Snakemake itself should
+    get to decide via its own native '--cores all', not a hardcoded number."""
+    assert resolve_snakemake_cores({}) == "all"
+    assert resolve_snakemake_cores({"resources": {}}) == "all"
+    assert resolve_snakemake_cores({"resources": {"cores": 12}}) == "all"
+
+def test_resolve_snakemake_cores_respects_an_explicit_override() -> None:
+    """A deliberate resources.snakemake_cores override (e.g. to leave
+    headroom on a shared machine) must reach Snakemake's own --cores flag
+    exactly as configured."""
+    assert resolve_snakemake_cores({"resources": {"snakemake_cores": 4}}) == 4
+
+def test_cores_is_no_longer_a_valid_launcher_cli_argument(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CPU usage must only ever be configured in config.yaml -- --cores is
+    no longer a recognized launcher argument at all."""
+    monkeypatch.setattr(sys, "argv", ["pipeline_launcher.py", "--config", "config.yaml", "--cores", "4"])
+    with pytest.raises(SystemExit):
+        parse_args()
 
 def test_rerun_triggers_flag_is_parsed_and_defaults_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["pipeline_launcher.py", "--config", "config.yaml"])
@@ -478,7 +499,7 @@ def test_reexec_wraps_the_real_argv_in_a_memory_capped_scope(monkeypatch: pytest
     monkeypatch.setattr(pipeline_launcher, "cgroup_memory_max_mb", lambda: 32000)
     monkeypatch.setattr(pipeline_launcher.shutil, "which", lambda name: "/usr/bin/systemd-run")
     monkeypatch.setattr(pipeline_launcher, "_systemd_user_scope_available", lambda binary: True)
-    monkeypatch.setattr(sys, "argv", ["pipeline_launcher.py", "--config", "config.yaml", "--cores", "4"])
+    monkeypatch.setattr(sys, "argv", ["pipeline_launcher.py", "--config", "config.yaml"])
 
     captured: dict = {}
     def _fake_run(command, **kwargs):
@@ -494,8 +515,8 @@ def test_reexec_wraps_the_real_argv_in_a_memory_capped_scope(monkeypatch: pytest
     assert command[0] == "/usr/bin/systemd-run"
     assert "--user" in command and "--scope" in command
     assert command[command.index("-p") + 1] == "MemoryMax=32000M"
-    assert command[-6:] == [sys.executable, str(Path(pipeline_launcher.__file__).resolve()),
-                            "--config", "config.yaml", "--cores", "4"]
+    assert command[-4:] == [sys.executable, str(Path(pipeline_launcher.__file__).resolve()),
+                            "--config", "config.yaml"]
     assert captured["env"][pipeline_launcher._CGROUP_WRAPPED_ENV] == "1"
 
 class _FakeJobForMonitor:

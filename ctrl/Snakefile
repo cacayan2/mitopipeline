@@ -64,9 +64,9 @@ STAGES = config.get("stages", {})
 # before this existed.
 CONCURRENT_SLOTS = (config.get("resources") or {}).get("getorganelle_slots", 8)
 
-# The only two real resource knobs this pipeline exposes (config.yaml's
-# own resources.cores/resources.ram_gb) -- every per-tool `threads:`
-# this file and ctrl/rules/ used to read from config was a manually
+# Two of this pipeline's resource knobs (config.yaml's own
+# resources.cores/resources.ram_gb) -- every per-tool `threads:` this
+# file and ctrl/rules/ used to read from config was a manually
 # hand-tuned, per-machine number someone had to notice was wrong and
 # re-tune (prod_config.yaml's own real history: getorganelle/
 # assembly_rescue's threads were both lowered by hand after observing
@@ -75,6 +75,13 @@ CONCURRENT_SLOTS = (config.get("resources") or {}).get("getorganelle_slots", 8)
 # overridden -- e.g. to deliberately leave headroom for other work on
 # a shared machine. Used by every rule below via recommended_thread_
 # count/solo_stage_thread_count instead of a static config value.
+# A third resource knob, resources.snakemake_cores, lives alongside
+# these in the same config.yaml `resources:` block but is never read
+# here -- it only governs the overarching Snakemake --cores budget
+# the launcher invokes this Snakefile with, a decision already made
+# before this file is even parsed (see
+# pipeline_launcher.resolve_snakemake_cores). All CPU knobs are
+# config-only now; none of them are ever a CLI argument.
 _RESOURCES_CONFIG = config.get("resources") or {}
 CONFIGURED_CORES = _RESOURCES_CONFIG.get("cores")
 CONFIGURED_RAM_MB = (_RESOURCES_CONFIG.get("ram_gb") * 1024) if _RESOURCES_CONFIG.get("ram_gb") is not None else None

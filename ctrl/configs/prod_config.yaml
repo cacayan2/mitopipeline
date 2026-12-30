@@ -8,17 +8,22 @@ job_configuration:
   job_id: final_output_v020
   validate_input_files: true
 
-# The only two resource knobs this pipeline exposes. Every per-tool
-# thread count (fastp/fastqc/blast/GetOrganelle/rescue/MAFFT/IQ-TREE)
-# is decided live from these, never a separate hand-tuned value per
-# tool -- leave both null (the default) to let the launcher detect
-# this machine's own real CPU count and total RAM every time it runs,
-# never hardcoded to one specific box. Set either explicitly only to
-# override that detection (e.g. to deliberately leave headroom for
-# other work on a shared machine).
+# The only resource knobs this pipeline exposes -- all CPU/RAM usage
+# is controlled here, never on the command line. cores/ram_gb decide
+# every per-tool thread count (fastp/fastqc/blast/GetOrganelle/rescue/
+# MAFFT/IQ-TREE) live, never a separate hand-tuned value per tool;
+# snakemake_cores sets the overarching ceiling on how many of those
+# jobs Snakemake itself will run concurrently (its own native --cores
+# budget). Leave all three null (the default) to let the launcher
+# detect this machine's own real CPU count/RAM every time it runs,
+# and let Snakemake use every core it finds -- never hardcoded to one
+# specific box. Set any of them explicitly only to override that
+# detection (e.g. to deliberately leave headroom for other work on a
+# shared machine).
 resources:
   cores: null
   ram_gb: null
+  snakemake_cores: null
 
 # You can choose which stages to turn on/off
 # (this is mostly for debugging purposes - most
