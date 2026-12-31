@@ -41,7 +41,7 @@ Only three dependencies need to be installed on a machine which will run MitoPip
 - **Linux (or Unix-like operating system):** Most of the tools run require a Unix-like environment to run. The OOM monitor specifically (see below) requires a Linux environment with a callable user `systemd` session. This pipeline will also work with WSL or other virtual OS but expect throttling if writing to a drive managed by your native OS.
 
 The following are recommended nice-to-haves:
-- **Linux with a callable user `systemd` session:** Verify this by running command `systemd-run --user --scope` and that no errors are reurned. The launcher for this pipeline wraps itself in a memory-capped cgroup and runs a background out of memory (OOM) monitor that intelligently requeues samples before the kernel kills it outright, increasing memory/thread reservations on each retry. If this is not possible, the pipeline logs that containment unavailable and runs directly - tasks that take up more compute than can be handled by the machine are killed and not requeued. The pipeline works either way - you lose the proactive OOM-recovery behavior described in [Troubleshooting](#troubleshooting)
+- **Linux with a callable user `systemd` session:** Verify this by running command `systemd-run --user --scope` and that no errors are reurned. The launcher for this pipeline wraps itself in a memory-capped cgroup and runs a background out of memory (OOM) monitor that intelligently requeues samples before the kernel kills it outright, increasing memory/thread reservations on each retry. If this is not possible, the pipeline logs that containment unavailable and runs directly - tasks that take up more compute than can be handled by the machine are killed and not requeued. The pipeline works either way - you lose the proactive OOM-recovery behavior described in [Troubleshooting](#troubleshooting).
 
 **You do NOT have to install the bioinformatics tools utilized in this pipeline (e.g. `GetOrganelle`, `BLAST`, `MITOS2`, `MAFFT`, `IQ-TREE`, `pandoc`, `typst`, or `table2asn`). This is done automatically by Snakemake during environment creation.**
 
@@ -73,7 +73,7 @@ The pipeline is configured using configuration `.yaml` files. Acceptable formats
 ## Input Directory Only Pipeline Run
 The bare minimum required to run this pipeline is a dataset containing paired-end sequencing data. This option allows the pipeline to be run without any metadata. To use this option:
 1. Edit your pipeline config so that:
-    - `job_confiugration.input_directory points` should point to a folder of FASTQ's containing your dataset.
+    - `job_configuration.input_directory points` should point to a folder of FASTQ's containing your dataset.
     - `job_configuration.manifest` should be left blank.
 2. Execute the pipeline.
 
@@ -101,8 +101,9 @@ Looking at `updated_config.yaml`, you will see three top-level blocks:
 - `output_root`: Where this run's results get written. Use a new, empty (or non-existent) folder per run. Snakemake has the capability to continue runs from pre-existing outputs, but it's recommended to allow the pipeline to run to completion to prevent corrupt outputs/intermediate files from contaminating your output directory. 
 - `manifest` or `input_directory`: Exactly one must be specified (see [Input Directory Only Pipeline Run](#input-directory-only-pipeline-run) and [Manifest Pipeline Run](#manifest-pipeline-run)).
 - `job_id`: A short name for this run - shows up in logs and the final report. If none is provided (e.g. blank/null value), one will be randomly generated.
-- `validate_input_files`: Leave `true` unless you ahve a specific reason to skip file-existence checks. This helps catch typos in the paths provided in the manifest before exhausting hours of compute.
+- `validate_input_files`: Leave `true` unless you have a specific reason to skip file-existence checks. This helps catch typos in the paths provided in the manifest before exhausting hours of compute.
 
+FIX THIS BEFORE RELEASING!!!
 **2. `resources`**: The only *two* user-facing resource knobs in the whole pipeline.
 - `cores`, `ram_gb`
 
@@ -129,8 +130,21 @@ The manifest is a `TSV` file, one row per sample. This is the recommended way to
 
 **Optional**:
 - `genus`, `species`, `subspecies`: Used to build `organism` if not given directly directly and carried through into reports.
-- Other metadata (see table below): Every nonblank column the parser finds is kept verbatim and carried through as per-sample metadata. No code change is required to add a column. The archival stages (SRA, BioSample, GenBank) read specific manifest columns directly when present, and a manifest value always takes priority over the matching `stage_options_archival.*` config default - this is the only way to vary a value per sample (e.g. `collection_date`, `instrument_mdoel` if different samples used different sequencing runs).
+- Other metadata (see table below): Every non-blank column the parser finds is kept verbatim and carried through as per-sample metadata. No code change is required to add a column. The archival stages (SRA, BioSample, GenBank) read specific manifest columns directly when present, and a manifest value always takes priority over the matching `stage_options_archival.*` config default - this is the only way to vary a value per sample (e.g. `collection_date`, `instrument_mdoel` if different samples used different sequencing runs).
 
+| **Record** |                                                                      **Columns Read From Manifest**                                                                     | **Notes**                                                                                                                                                       |
+|:----------:|:-----------------------------------------------------------------------------------------------------------------------------------------------------------------------:|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| SRA        | `library_ID`, `title`, `library_strategy`, `library_source`, `library_selection`, `library_layout`, `platform`, `instrument_model`, `filetype`, `filename (+filename2)` | `instrument_model` doesn't have a safe default and should name the sequencer and varies by run/lane.                                                            |
+| BioSample  | `organism`, `collection_date`, `geo_loc_name`, `isolation_source`                                                                                                       | Specimen-collection information doesn't have a safe default - see [Completing Your Submission Metadata](#completing-your-submission-metadata)                   |
+| GenBank    | `organism`, plus pipeline-produced assembly/annotation outputs                                                                                                          | Missing assembly/annotation outputs mean that a sample's assembly or annotation didn't succeed - these aren't values that can be set in the manifest or config. |
+
+A minimal manifest only needs these three required columns:
+```
+sample_id   r1  r2  organism
+my_sample_001   reads/my_sample_001_R1.fastq.gz reads/mysample_001_R2.fastq.gz  Etheostoma nigrum
+```
+
+See `tests/fixtures/gargammel_e2e/manifest.tsv` for a concrete example. Reads in this fixture directory were simulated using Gargammel from complete mitochondrial genomes published on NCBI from *Danio rerio* (circular, fragmented, and missing outcomes). 
 
 ## Optimizing CPU/RAM Usage
 
@@ -138,14 +152,101 @@ The manifest is a `TSV` file, one row per sample. This is the recommended way to
 
 # Running the Pipeline
 ## New Pipeline Run
+For a new pipeline run (no output directory, no intermediate files generated only raw data), do one of the following:
+- Specify a unique pipeline job id in the config under `job_configuration.job_id` in the config.
+- Leave `job_configuration.job_id` blank or `null` (if you want the pipeline to generate a job_id for you) in the config.
+
+And always:
+- Specify an output root with `job_configuration.output_root`. The pipeline will make a subfolder named after `job_id` that will populate with intermediate files and outputs.
+
+Once your config (and manifest, if used) are ready, run the command:
+
+```
+python src/mitopipeline/launcher/pipeline_launcher.py --config /path/to/your_config.yaml
+```
+
+Other flags (for more information on these, run `pipeline_launcher.py --help`):
+- `--snakefile PATH`: Defaults to `ctrl/Snakefile`, should not have to change this.
+- `--no-conda`: Disables the conda environment management (not recommended).
+- `--dry-run`: See [Validating Your Setup (Dry Run)](#validating-your-setup-dry-run).
+- `--print-shell-cmds`: Prints the shell commands Snakemake runs (useful for debugging - may be too verbose for standard pipeline runs).
+- `--rerun-triggers {mtime,params,input,software-env,code}`: This argument is passed straight through to Snakemake's own flag of the same name. See [Existing Pipeline Run](#existing-pipeline-run) for more information.
+
+For a long run, launch inside `tmux` or `screen` so it survives a disconnected terminal and you can reattach to check on it later (read the documentation on [`tmux`](https://github.com/tmux/tmux/wiki) and [`screen`](https://www.gnu.org/software/screen/manual/screen.html)). 
+
+On a Linux machine with a reachable `systemd session`, this plain command automatically re-launches itself inside a memory-capped cgroup and starts a background OOM monitor scoped to that run, no separate script or manual `systemd-run` invocation needed. See [Troubleshooting](#troubleshooting) for more information about what this means for you in practice. 
+
 ## Existing Pipeline Run
-## Completing Your Submission Metadata
+For an existing pipeline run (an output directory exists/intermediate files generated already), do both of the following:
+- Specify the existing job id via `job_configuration.job_id` in the config.
+- Specify the existing output root via `job_configuration.output_root` in the config. This should be the parent folder of the folder named after `job_id` populated with outputs and intermediate files. 
+
+Once your config (and manifest, if used) are ready, run the command:
+
+```
+python src/mitopipeline/launcher/pipeline_launcher.py --config /path/to/your_config.yaml
+```
+
+Other flags (for more information on these, run `pipeline_launcher.py --help`):
+- `--snakefile PATH`: Defaults to `ctrl/Snakefile`, should not have to change this.
+- `--no-conda`: Disables the conda environment management (not recommended).
+- `--dry-run`: See [Validating Your Setup (Dry Run)](#validating-your-setup-dry-run)
+- `--print-shell-cmds`: Prints the shell commands Snakemake runs (useful for debugging - may be too verbose for standard pipeline runs).
+- `--rerun-triggers {mtime,params,input,software-env,code}`: This argument is passed straight through to Snakemake's own flag of the same name. Passing `mtime` alone is the way to resume a run after its output directories were moved/renamed without Snakemake re-running every already finished job just because recorded input paths changed.
+
+For a long run, launch inside `tmux` or `screen` so it survives a disconnected terminal and you can reattach to check on it later (read the documentation on [`tmux`](https://github.com/tmux/tmux/wiki) and [`screen`](https://www.gnu.org/software/screen/manual/screen.html)). 
+
+On a Linux machine with a reachable `systemd session`, this plain command automatically re-launches itself inside a memory-capped cgroup and starts a background OOM monitor scoped to that run, no separate script or manual `systemd-run` invocation needed. See [Troubleshooting](#troubleshooting) for more information about what this means for you in practice. 
+
+## Validating Your Setup (Dry Run)
+Before committing hours of compute, especially for the first time you use a new config or manifest, run:
+
+```
+python src/mitopipeline/launcher/pipeline_launcher.py --config path/to/your_config.yaml --dry-run --printshellcmds
+```
+
+This builds the execution plan (every task that Snakemake will execute) without running any tool. This helps catch manifest typos, missing files, and config mistakes in minutes instead of hours. Always do this before a real run on new data, and again after changing a manifest or config mid-run (see [Troubleshooting](#troubleshooting)).
+
 ## Understanding Your Outputs
+Inside your `output_root`, results are organized by numbered stage folder (e.g. `04d-assembly/`, `07-assembly_rescue/`, `11-phylogeny/`), each one with one subfolder per sample. Two places matter the most:
+- **Each sample's PDF report**: This is the main information to read - this includes sample metadata, an aggregated data section linking directly to the sample files, read trimming/filtering, read QC, assembly, annotation, BLAST, validation, circular genome map, phylogenetic tree, NCBI archival readiness, compute resources, and a methods section citing detected tool versions and settings used. The run-level report aggregates across every sample and adds the run's own IQ-TREE figure and job execution metadata. You will find all of this under the folder `13-report_pdf/`.
+- **`aggregated_data/`**: Inside each sample's own folder, this collects everything needed for NCBI submission in one flat tree (this is not regenerated data but copied from each stage's output):
+    + `assemblies/<sample>.assembly.fasta`
+    + `annotations/<sample>.annotated.fasta`, `annotations/gff/<sample>.annotation.gff`
+    + `phylogenies/<sample>/treefile.nwk`, `<sample>.tree_figure.png`
+    + `archival/sra/sra_metadata.tsv`, `archival/biosample/biosample_metadata.tsv`, `archival/bioproject/bioproject.metadata.json`, `archival/genbank/genbank_metadata.tsv`
+    + `archival/genbank/<sample>/` - this includes the sample's entire GenBank submission package (`.fasta`/`.gff`/`.tbl` plus `.sqn`/`.val`/`.stats`/`.dr`/`.gbf`) once the `table2asn_validation` stage runs)
+    + `archival/archival_validation.tsv` - the per-sample readiness record
+    + `archival/submission_checklist.md` - a human-readable checklist (see [Completing Your Submission Metadata](#completing-your-submission-metadata))
+    + `archival/md5_checksums.tsv` - MD5 over every collected file
+
+## Completing Your Submission Metadata
+Running a fresh manifest will typically show samples **not yet ready** for NCBi submission review - this is by design. The pipeline correctly reports missing specimen metadata that you must supply. Some typically missing metadata fields are shown below:
+
+| **Missing Field**  | **Required By** | **Notes**                                                                                  |
+|--------------------|-----------------|--------------------------------------------------------------------------------------------|
+| `collection_date`  | BioSample       | The date the specimen was collected.                                                       |
+| `geo_loc_name`     | BioSample       | NCBI's controlled `Country: Region, Locality` format for where the specimen was collected. |
+| `isolation_source` | BioSample       | The environment the specimen came from (e.g. "freshwater river sediment").                 |
+| `instrument_model` | SRA             | The real sequencer model used - not recoverable from the FASTQ files themselves.           |
+
+Missing information will be indicated in two places both pointing at the same fields:
+- `submission_checklist.md`: contains a per-sample checkbox list, Raw FASTQ / Assembly / Annotation / SRA / BioSample / GenBank / table2asn, each unchecked item naming its own blocker.
+- Each sample's PDF report's "NCBI Archival Readiness" section, found in `13-report_pdf/`.
+
+Both include a "how to complete" line per missing field with an example. 
+
+**How to Complete**: 
+
+1. Prefer a manifest column over a config default whenever the value changes over each sample (e.g. `collection_date`, `instrument_model` if different samples used different sequencing runs) - and add the column to your TSV, on value per row.
+2. Use the matching `stage_options.archival.{sra,biosample}.*` config default only when one value covers the whole run (e.g. every sample came from the same river on the same day).
+3. Re-run the pipeline (see [Existing Pipeline Run](#existing-pipeline-run)). Only the affected archival and report stages regenerated - already-completed assembly, annotation, and other stages are not-rerun as Snakemake only replaces the stale outputs. (This guarantees edits to <ins>manifest data</ins> - editing Python code that reads it will likely trigger reruns of computationally expensive steps). 
+4. Re-check `submission-checklist.md` - a sample with every box checked is ready for manual upload through the NCBI Submission Portal. **This pipeline never submits on the user's behalf.**
 
 # Troubleshooting
 
 # Background
-The goal of this project is the development of a pipeline which will batch process and assemble raw reads from samples of fish tissue into completed mitogenomes that comprise a reference database for freshwater fish species in Illinois. This reference database would ideally then be published to NCBI GenBank and compiled into a microbiology resource announcement. 
+The original goal of this project was the development of a pipeline which will batch process and assemble raw reads from samples of fish tissue into completed mitogenomes that comprise a reference database for freshwater fish species in Illinois. This reference database would ideally then be published to NCBI GenBank and compiled into a microbiology resource announcement. 
 
 # v0.2.0 Changelist
 > **v0.2.0:** This version represents a continuation of the work started in v0.1.0 and is a complete overhaul of the original project design. While the core functionality and deliverables are preserved, when v0.1.0 was executed on sequencing data: ~40% of the data assembled, with less than 10% reaching the end of the pipeline before crashing. Changelist:
